@@ -1,13 +1,12 @@
 blueprint:
-  name: Smart Laundry Notifications (Gated)
+  name: Smart Laundry Notifications
   description: >
-    Monitors washer and dryer power sensors with jitter-proof numeric_state triggers,
+    Monitors washer and/or dryer power sensors with jitter-proof numeric_state triggers,
     restart-safe input_boolean state tracking, and Home Assistant startup recovery.
-    Designed for shared laundry rooms: a physical button arms notifications for your
-    load only and automatically disarms after the dryer finishes (or after a safety
-    timeout). Includes mobile push (notify group or mobile_app devices), Alexa
-    announcements with independent per-group quiet hours, and washer-to-dryer handoff
-    reminders — with zero timer helpers required.
+    Supports optional shared-laundry arming (via physical button or dashboard toggle),
+    mobile push notifications (notify service/group or mobile_app devices), Alexa and
+    standard HA TTS announcements with independent per-speaker quiet hours,
+    washer-to-dryer handoff reminders, and custom post-cycle actions.
   domain: automation
   author: jsp196
   source_url: https://github.com/jsp196/HA-Blueprints/blob/main/HA-BP-SmartLaundryNotifications.yaml
@@ -15,23 +14,38 @@ blueprint:
     min_version: "2024.10.0"
   input:
     gating_section:
-      name: Arming & Button Gate
+      name: Shared Laundry / Arming Gate (Optional)
       icon: mdi:shield-lock-outline
-      collapsed: false
+      collapsed: true
       description: >
-        Controls how notifications are armed for your load and automatically disarmed
-        so tenant loads are ignored.
+        Optional per-load arming gate for shared laundry rooms (e.g., with roommates or
+        tenants). Disable this if you want notifications on every load automatically.
       input:
+        enable_arming_gate:
+          name: Require arming before notifying
+          description: >
+            When enabled, notifications only fire while the Armed helper is ON, and
+            automatically disarm after the cycle completes (or after the safety timeout).
+          default: false
+          selector:
+            boolean: {}
         button_entity:
-          name: Laundry button (event entity)
-          description: Event entity for the physical button in the laundry room.
+          name: Arm/disarm button(s) (event entity, optional)
+          description: >
+            Physical button event entity (single press toggles arm/disarm; multi-press
+            always disarms). Leave empty if you prefer toggling the Armed helper from
+            a dashboard.
+          default: []
           selector:
             entity:
               domain: event
-              multiple: false
+              multiple: true
         armed_boolean:
           name: Armed state helper (input_boolean)
-          description: Toggle helper that tracks whether notifications are armed for your load.
+          description: >
+            Required if "Require arming" is enabled. Use "Create a new Toggle helper"
+            if you don't have one yet.
+          default: ""
           selector:
             entity:
               domain: input_boolean
@@ -50,8 +64,8 @@ blueprint:
               unit_of_measurement: min
               mode: slider
         announce_arm_state:
-          name: Announce arm/disarm on Alexa
-          description: Speak a short confirmation on Alexa when the button is pressed.
+          name: Announce arm/disarm on speakers
+          description: Speak a short confirmation when the button is pressed.
           default: true
           selector:
             boolean: {}
@@ -61,15 +75,25 @@ blueprint:
       icon: mdi:washing-machine
       collapsed: true
       input:
+        enable_washer:
+          name: Enable washer monitoring
+          default: true
+          selector:
+            boolean: {}
         washer_power_sensor:
           name: Washer power sensor
+          default: []
           selector:
             entity:
               domain: sensor
               device_class: power
-              multiple: false
+              multiple: true
         washer_running_boolean:
           name: Washer running helper (input_boolean)
+          description: >
+            Tracks whether the washer is running across HA restarts. Use "Create a new
+            Toggle helper" if you don't have one yet.
+          default: ""
           selector:
             entity:
               domain: input_boolean
@@ -114,21 +138,36 @@ blueprint:
               step: 0.25
               unit_of_measurement: min
               mode: slider
+        washer_done_actions:
+          name: Custom actions when washer finishes (optional)
+          default: []
+          selector:
+            action: {}
 
     dryer_section:
       name: Dryer
       icon: mdi:tumble-dryer
       collapsed: true
       input:
+        enable_dryer:
+          name: Enable dryer monitoring
+          default: true
+          selector:
+            boolean: {}
         dryer_power_sensor:
           name: Dryer power sensor
+          default: []
           selector:
             entity:
               domain: sensor
               device_class: power
-              multiple: false
+              multiple: true
         dryer_running_boolean:
           name: Dryer running helper (input_boolean)
+          description: >
+            Tracks whether the dryer is running across HA restarts. Use "Create a new
+            Toggle helper" if you don't have one yet.
+          default: ""
           selector:
             entity:
               domain: input_boolean
@@ -173,11 +212,18 @@ blueprint:
               step: 0.25
               unit_of_measurement: min
               mode: slider
+        dryer_done_actions:
+          name: Custom actions when dryer finishes (optional)
+          default: []
+          selector:
+            action: {}
 
     handoff_section:
       name: Washer -> Dryer Handoff Reminders
       icon: mdi:swap-horizontal
       collapsed: true
+      description: >
+        Requires both washer and dryer monitoring to be enabled.
       input:
         enable_handoff:
           name: Enable handoff reminders
@@ -227,7 +273,7 @@ blueprint:
         mobile_notify_service:
           name: Notify service / group (optional)
           description: >
-            A notify action/group name (e.g. notify.jeffrey_phone). Can be used alone
+            A notify action or group name (e.g. notify.my_phone). Can be used alone
             or alongside Mobile devices below.
           default: ""
           selector:
@@ -273,6 +319,9 @@ blueprint:
       name: Alexa Announcements
       icon: mdi:speaker-message
       collapsed: true
+      description: >
+        Split your Echo speakers into two groups depending on whether they should
+        follow Quiet Hours (e.g., mute living room overnight, always announce in bedroom).
       input:
         enable_alexa:
           name: Enable Alexa announcements
@@ -285,7 +334,10 @@ blueprint:
           selector:
             text: {}
         alexa_targets:
-          name: Primary Alexa targets (always announce unless silenced below)
+          name: Alexa speakers — Always Announce (ignore quiet hours)
+          description: >
+            Speakers that should ALWAYS announce, even during quiet hours (for example,
+            a bedroom speaker when you still want to hear late laundry alerts).
           default: []
           selector:
             entity:
@@ -293,7 +345,10 @@ blueprint:
               filter:
                 - domain: media_player
         alexa_quiet_targets:
-          name: Quiet-hours Alexa targets (silenced during quiet hours)
+          name: Alexa speakers — Respect Quiet Hours (muted overnight)
+          description: >
+            Speakers that should be MUTED during the Quiet Hours window (for example,
+            living room or common-area speakers so late-night alerts don't disturb others).
           default: []
           selector:
             entity:
@@ -325,6 +380,65 @@ blueprint:
               multiline: true
         alexa_handoff_message:
           name: Handoff reminder announcement
+          default: "Reminder: the washer finished a while ago. Please move your clothes to the dryer."
+          selector:
+            text:
+              multiline: true
+
+    tts_section:
+      name: TTS Speaker Announcements (Google, Sonos, HA Voice)
+      icon: mdi:text-to-speech
+      collapsed: true
+      description: >
+        Optional standard Home Assistant TTS announcements (tts.speak). Split speakers
+        into Always Announce vs Respect Quiet Hours just like Alexa.
+      input:
+        enable_tts:
+          name: Enable TTS announcements
+          default: false
+          selector:
+            boolean: {}
+        tts_entity:
+          name: TTS engine entity
+          default: ""
+          selector:
+            entity:
+              domain: tts
+              multiple: false
+        tts_targets:
+          name: TTS speakers — Always Announce (ignore quiet hours)
+          description: >
+            Speakers that should ALWAYS speak, even during quiet hours.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: media_player
+        tts_quiet_targets:
+          name: TTS speakers — Respect Quiet Hours (muted overnight)
+          description: >
+            Speakers that should be MUTED during the Quiet Hours window.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: media_player
+        tts_washer_message:
+          name: Washer announcement (TTS)
+          default: The washing machine is finished.
+          selector:
+            text:
+              multiline: true
+        tts_dryer_message:
+          name: Dryer announcement (TTS)
+          default: The dryer is finished.
+          selector:
+            text:
+              multiline: true
+        tts_handoff_message:
+          name: Handoff reminder announcement (TTS)
           default: "Reminder: the washer finished a while ago. Please move your clothes to the dryer."
           selector:
             text:
@@ -369,16 +483,21 @@ blueprint:
           name: Channels to silence during quiet hours
           default:
             - alexa_quiet
+            - tts_quiet
           selector:
             select:
               multiple: true
               options:
-                - label: Quiet-hours Alexa targets
+                - label: Alexa "Respect Quiet Hours" speakers
                   value: alexa_quiet
-                - label: Primary Alexa targets
-                  value: alexa_primary
+                - label: TTS "Respect Quiet Hours" speakers
+                  value: tts_quiet
                 - label: Mobile push notifications
                   value: mobile
+                - label: Alexa "Always Announce" speakers (override)
+                  value: alexa_primary
+                - label: TTS "Always Announce" speakers (override)
+                  value: tts_primary
 
 mode: queued
 max: 10
@@ -428,14 +547,19 @@ conditions: []
 
 actions:
   - variables:
+      gate_enabled: !input enable_arming_gate
       armed_bool: !input armed_boolean
       arm_timeout_mins: !input arm_timeout_minutes
       announce_arm: !input announce_arm_state
-      washer_sensor: !input washer_power_sensor
+      washer_on: !input enable_washer
+      washer_sensor_list: !input washer_power_sensor
+      washer_sensor: "{{ washer_sensor_list[0] if (washer_sensor_list | length > 0) else '' }}"
       washer_bool: !input washer_running_boolean
       washer_start_w: !input washer_start_threshold
       washer_stop_w: !input washer_stop_threshold
-      dryer_sensor: !input dryer_power_sensor
+      dryer_on: !input enable_dryer
+      dryer_sensor_list: !input dryer_power_sensor
+      dryer_sensor: "{{ dryer_sensor_list[0] if (dryer_sensor_list | length > 0) else '' }}"
       dryer_bool: !input dryer_running_boolean
       dryer_start_w: !input dryer_start_threshold
       dryer_stop_w: !input dryer_stop_threshold
@@ -459,12 +583,19 @@ actions:
       alexa_washer_msg: !input alexa_washer_message
       alexa_dryer_msg: !input alexa_dryer_message
       alexa_handoff_msg: !input alexa_handoff_message
+      send_tts: !input enable_tts
+      tts_engine: !input tts_entity
+      tts_primary_var: !input tts_targets
+      tts_quiet_var: !input tts_quiet_targets
+      tts_washer_msg: !input tts_washer_message
+      tts_dryer_msg: !input tts_dryer_message
+      tts_handoff_msg: !input tts_handoff_message
       quiet_mode: !input quiet_hours_mode
       quiet_start: !input quiet_hours_start
       quiet_end: !input quiet_hours_end
       quiet_schedule: !input quiet_hours_schedule
       quiet_channels: !input quiet_hours_channels
-      is_armed: "{{ is_state(armed_bool, 'on') }}"
+      is_armed: "{{ (not gate_enabled) or (armed_bool not in ['', none] and is_state(armed_bool, 'on')) }}"
       is_quiet: >
         {% if quiet_mode == 'disabled' %}
           {{ false }}
@@ -491,12 +622,23 @@ actions:
           {% set ns.targets = ns.targets + (alexa_quiet_var | list) %}
         {% endif %}
         {{ ns.targets | unique | list }}
+      active_tts_targets: >
+        {% set ns = namespace(targets=[]) %}
+        {% if not is_quiet or 'tts_primary' not in quiet_channels %}
+          {% set ns.targets = ns.targets + (tts_primary_var | list) %}
+        {% endif %}
+        {% if not is_quiet or 'tts_quiet' not in quiet_channels %}
+          {% set ns.targets = ns.targets + (tts_quiet_var | list) %}
+        {% endif %}
+        {{ ns.targets | unique | list }}
       mobile_allowed: "{{ send_mobile and (not is_quiet or 'mobile' not in quiet_channels) }}"
 
   - choose:
       - conditions:
           - condition: trigger
             id: button_press
+          - condition: template
+            value_template: "{{ gate_enabled and armed_bool not in ['', none] }}"
         sequence:
           - variables:
               press_type: "{{ trigger.to_state.attributes.get('event_type', 'single_press') }}"
@@ -519,6 +661,20 @@ actions:
                       data:
                         type: "{{ alexa_type }}"
                     continue_on_error: true
+              - if:
+                  - condition: template
+                    value_template: "{{ announce_arm and send_tts and tts_engine not in ['', none] and (active_tts_targets | length > 0) }}"
+                then:
+                  - repeat:
+                      for_each: "{{ active_tts_targets }}"
+                      sequence:
+                        - action: tts.speak
+                          target:
+                            entity_id: "{{ tts_engine }}"
+                          data:
+                            media_player_entity_id: "{{ repeat.item }}"
+                            message: Laundry notifications enabled.
+                          continue_on_error: true
             else:
               - action: input_boolean.turn_off
                 target:
@@ -534,12 +690,26 @@ actions:
                       data:
                         type: "{{ alexa_type }}"
                     continue_on_error: true
+              - if:
+                  - condition: template
+                    value_template: "{{ announce_arm and send_tts and tts_engine not in ['', none] and (active_tts_targets | length > 0) }}"
+                then:
+                  - repeat:
+                      for_each: "{{ active_tts_targets }}"
+                      sequence:
+                        - action: tts.speak
+                          target:
+                            entity_id: "{{ tts_engine }}"
+                          data:
+                            media_player_entity_id: "{{ repeat.item }}"
+                            message: Laundry notifications disabled.
+                          continue_on_error: true
 
       - conditions:
           - condition: trigger
             id: washer_started
           - condition: template
-            value_template: "{{ trigger.from_state.state not in ['unavailable', 'unknown'] }}"
+            value_template: "{{ washer_on and washer_bool not in ['', none] and trigger.from_state.state not in ['unavailable', 'unknown'] }}"
         sequence:
           - action: input_boolean.turn_on
             target:
@@ -549,7 +719,7 @@ actions:
           - condition: trigger
             id: washer_stopped
           - condition: template
-            value_template: "{{ is_state(washer_bool, 'on') }}"
+            value_template: "{{ washer_on and washer_bool not in ['', none] and is_state(washer_bool, 'on') }}"
         sequence:
           - action: input_boolean.turn_off
             target:
@@ -590,12 +760,35 @@ actions:
                       data:
                         type: "{{ alexa_type }}"
                     continue_on_error: true
+              - if:
+                  - condition: template
+                    value_template: "{{ send_tts and tts_engine not in ['', none] and (active_tts_targets | length > 0) }}"
+                then:
+                  - repeat:
+                      for_each: "{{ active_tts_targets }}"
+                      sequence:
+                        - action: tts.speak
+                          target:
+                            entity_id: "{{ tts_engine }}"
+                          data:
+                            media_player_entity_id: "{{ repeat.item }}"
+                            message: "{{ tts_washer_msg }}"
+                          continue_on_error: true
+              - choose: []
+                default: !input washer_done_actions
+              - if:
+                  - condition: template
+                    value_template: "{{ gate_enabled and (not dryer_on) and armed_bool not in ['', none] }}"
+                then:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: "{{ armed_bool }}"
 
       - conditions:
           - condition: trigger
             id: dryer_started
           - condition: template
-            value_template: "{{ trigger.from_state.state not in ['unavailable', 'unknown'] }}"
+            value_template: "{{ dryer_on and dryer_bool not in ['', none] and trigger.from_state.state not in ['unavailable', 'unknown'] }}"
         sequence:
           - action: input_boolean.turn_on
             target:
@@ -605,7 +798,7 @@ actions:
           - condition: trigger
             id: dryer_stopped
           - condition: template
-            value_template: "{{ is_state(dryer_bool, 'on') }}"
+            value_template: "{{ dryer_on and dryer_bool not in ['', none] and is_state(dryer_bool, 'on') }}"
         sequence:
           - action: input_boolean.turn_off
             target:
@@ -646,9 +839,29 @@ actions:
                       data:
                         type: "{{ alexa_type }}"
                     continue_on_error: true
-              - action: input_boolean.turn_off
-                target:
-                  entity_id: "{{ armed_bool }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ send_tts and tts_engine not in ['', none] and (active_tts_targets | length > 0) }}"
+                then:
+                  - repeat:
+                      for_each: "{{ active_tts_targets }}"
+                      sequence:
+                        - action: tts.speak
+                          target:
+                            entity_id: "{{ tts_engine }}"
+                          data:
+                            media_player_entity_id: "{{ repeat.item }}"
+                            message: "{{ tts_dryer_msg }}"
+                          continue_on_error: true
+              - choose: []
+                default: !input dryer_done_actions
+              - if:
+                  - condition: template
+                    value_template: "{{ gate_enabled and armed_bool not in ['', none] }}"
+                then:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: "{{ armed_bool }}"
 
       - conditions:
           - condition: trigger
@@ -656,14 +869,14 @@ actions:
         sequence:
           - if:
               - condition: template
-                value_template: "{{ is_state(washer_bool, 'off') and (states(washer_sensor) | float(0) > washer_start_w | float) }}"
+                value_template: "{{ washer_on and washer_sensor != '' and washer_bool not in ['', none] and is_state(washer_bool, 'off') and (states(washer_sensor) | float(0) > washer_start_w | float) }}"
             then:
               - action: input_boolean.turn_on
                 target:
                   entity_id: "{{ washer_bool }}"
           - if:
               - condition: template
-                value_template: "{{ is_state(washer_bool, 'on') and (states(washer_sensor) not in ['unavailable', 'unknown']) and (states(washer_sensor) | float(0) < washer_stop_w | float) }}"
+                value_template: "{{ washer_on and washer_sensor != '' and washer_bool not in ['', none] and is_state(washer_bool, 'on') and (states(washer_sensor) not in ['unavailable', 'unknown']) and (states(washer_sensor) | float(0) < washer_stop_w | float) }}"
             then:
               - action: input_boolean.turn_off
                 target:
@@ -692,16 +905,30 @@ actions:
                           data:
                             type: "{{ alexa_type }}"
                         continue_on_error: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ send_tts and tts_engine not in ['', none] and (active_tts_targets | length > 0) }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ active_tts_targets }}"
+                          sequence:
+                            - action: tts.speak
+                              target:
+                                entity_id: "{{ tts_engine }}"
+                              data:
+                                media_player_entity_id: "{{ repeat.item }}"
+                                message: "{{ tts_washer_msg }}"
+                              continue_on_error: true
           - if:
               - condition: template
-                value_template: "{{ is_state(dryer_bool, 'off') and (states(dryer_sensor) | float(0) > dryer_start_w | float) }}"
+                value_template: "{{ dryer_on and dryer_sensor != '' and dryer_bool not in ['', none] and is_state(dryer_bool, 'off') and (states(dryer_sensor) | float(0) > dryer_start_w | float) }}"
             then:
               - action: input_boolean.turn_on
                 target:
                   entity_id: "{{ dryer_bool }}"
           - if:
               - condition: template
-                value_template: "{{ is_state(dryer_bool, 'on') and (states(dryer_sensor) not in ['unavailable', 'unknown']) and (states(dryer_sensor) | float(0) < dryer_stop_w | float) }}"
+                value_template: "{{ dryer_on and dryer_sensor != '' and dryer_bool not in ['', none] and is_state(dryer_bool, 'on') and (states(dryer_sensor) not in ['unavailable', 'unknown']) and (states(dryer_sensor) | float(0) < dryer_stop_w | float) }}"
             then:
               - action: input_boolean.turn_off
                 target:
@@ -730,24 +957,45 @@ actions:
                           data:
                             type: "{{ alexa_type }}"
                         continue_on_error: true
-                  - action: input_boolean.turn_off
-                    target:
-                      entity_id: "{{ armed_bool }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ send_tts and tts_engine not in ['', none] and (active_tts_targets | length > 0) }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ active_tts_targets }}"
+                          sequence:
+                            - action: tts.speak
+                              target:
+                                entity_id: "{{ tts_engine }}"
+                              data:
+                                media_player_entity_id: "{{ repeat.item }}"
+                                message: "{{ tts_dryer_msg }}"
+                              continue_on_error: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ gate_enabled and armed_bool not in ['', none] }}"
+                    then:
+                      - action: input_boolean.turn_off
+                        target:
+                          entity_id: "{{ armed_bool }}"
 
       - conditions:
           - condition: trigger
             id: periodic_check
           - condition: template
-            value_template: "{{ is_armed and is_state(washer_bool, 'off') and is_state(dryer_bool, 'off') }}"
+            value_template: >
+              {{ is_armed
+                 and (not washer_on or (washer_bool not in ['', none] and is_state(washer_bool, 'off')))
+                 and (not dryer_on or (dryer_bool not in ['', none] and is_state(dryer_bool, 'off'))) }}
         sequence:
           - variables:
-              armed_ts: "{{ as_timestamp(states[armed_bool].last_changed) }}"
-              washer_ts: "{{ as_timestamp(states[washer_bool].last_changed) }}"
-              dryer_ts: "{{ as_timestamp(states[dryer_bool].last_changed) }}"
+              armed_ts: "{{ as_timestamp(states[armed_bool].last_changed) if (gate_enabled and armed_bool not in ['', none]) else 0 }}"
+              washer_ts: "{{ as_timestamp(states[washer_bool].last_changed) if (washer_on and washer_bool not in ['', none]) else 0 }}"
+              dryer_ts: "{{ as_timestamp(states[dryer_bool].last_changed) if (dryer_on and dryer_bool not in ['', none]) else 0 }}"
               last_activity_ts: "{{ [armed_ts, washer_ts, dryer_ts] | max }}"
-              idle_mins: "{{ (as_timestamp(now()) - last_activity_ts) / 60 }}"
-              washer_finished_this_session: "{{ washer_ts > armed_ts }}"
-              mins_since_wash: "{{ (as_timestamp(now()) - washer_ts) / 60 }}"
+              idle_mins: "{{ (as_timestamp(now()) - last_activity_ts) / 60 if last_activity_ts > 0 else 0 }}"
+              washer_finished_this_session: "{{ washer_on and dryer_on and ((not gate_enabled) or (washer_ts > armed_ts)) }}"
+              mins_since_wash: "{{ (as_timestamp(now()) - washer_ts) / 60 if washer_ts > 0 else 0 }}"
               handoff_due_now: >
                 {% if not handoff_on or not washer_finished_this_session %}
                   {{ false }}
@@ -765,7 +1013,7 @@ actions:
                 {% endif %}
           - if:
               - condition: template
-                value_template: "{{ idle_mins | float >= arm_timeout_mins | float }}"
+                value_template: "{{ gate_enabled and armed_bool not in ['', none] and (idle_mins | float >= arm_timeout_mins | float) }}"
             then:
               - action: input_boolean.turn_off
                 target:
@@ -807,3 +1055,17 @@ actions:
                           data:
                             type: "{{ alexa_type }}"
                         continue_on_error: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ send_tts and tts_engine not in ['', none] and (active_tts_targets | length > 0) }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ active_tts_targets }}"
+                          sequence:
+                            - action: tts.speak
+                              target:
+                                entity_id: "{{ tts_engine }}"
+                              data:
+                                media_player_entity_id: "{{ repeat.item }}"
+                                message: "{{ tts_handoff_msg }}"
+                              continue_on_error: true
