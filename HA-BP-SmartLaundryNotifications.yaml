@@ -1,12 +1,13 @@
 blueprint:
   name: Smart Laundry Notifications (Gated)
   description: >
-    Monitors washer and dryer power sensors with jitter-proof numeric_state triggers
-    and restart-safe input_boolean state tracking. Designed for shared laundry rooms:
-    a physical button arms notifications for your load only and automatically disarms
-    after the dryer finishes (or after a safety timeout). Includes mobile push (notify
-    group or mobile_app devices), Alexa announcements with independent per-group quiet
-    hours, and washer-to-dryer handoff reminders.
+    Monitors washer and dryer power sensors with jitter-proof numeric_state triggers,
+    restart-safe input_boolean state tracking, and Home Assistant startup recovery.
+    Designed for shared laundry rooms: a physical button arms notifications for your
+    load only and automatically disarms after the dryer finishes (or after a safety
+    timeout). Includes mobile push (notify group or mobile_app devices), Alexa
+    announcements with independent per-group quiet hours, and washer-to-dryer handoff
+    reminders — with zero timer helpers required.
   domain: automation
   author: jsp196
   source_url: https://github.com/jsp196/HA-Blueprints/blob/main/HA-BP-SmartLaundryNotifications.yaml
@@ -35,18 +36,11 @@ blueprint:
             entity:
               domain: input_boolean
               multiple: false
-        arm_timer:
-          name: Safety timeout timer
-          description: >
-            Timer helper that auto-disarms notifications if no dryer cycle completes
-            within the timeout (e.g., if you hang-dry or forget to start a load).
-          selector:
-            entity:
-              domain: timer
-              multiple: false
         arm_timeout_minutes:
           name: Safety timeout duration (minutes)
-          description: How long the armed state stays active without a dryer completion.
+          description: >
+            How long the armed state stays active without washer/dryer activity
+            (e.g., if you hang-dry or forget to start a load).
           default: 120
           selector:
             number:
@@ -190,13 +184,6 @@ blueprint:
           default: true
           selector:
             boolean: {}
-        handoff_timer:
-          name: Handoff reminder timer
-          description: Timer helper used to schedule reminders to move clothes to the dryer.
-          selector:
-            entity:
-              domain: timer
-              multiple: false
         handoff_timeout_minutes:
           name: First reminder delay (minutes)
           default: 30
@@ -406,16 +393,12 @@ triggers:
     not_to:
       - unavailable
       - unknown
-  - id: arm_timeout
-    trigger: event
-    event_type: timer.finished
-    event_data:
-      entity_id: !input arm_timer
-  - id: handoff_due
-    trigger: event
-    event_type: timer.finished
-    event_data:
-      entity_id: !input handoff_timer
+  - id: periodic_check
+    trigger: time_pattern
+    minutes: /5
+  - id: ha_start
+    trigger: homeassistant
+    event: start
   - id: washer_started
     trigger: numeric_state
     entity_id: !input washer_power_sensor
@@ -446,13 +429,17 @@ conditions: []
 actions:
   - variables:
       armed_bool: !input armed_boolean
-      arm_timer_entity: !input arm_timer
       arm_timeout_mins: !input arm_timeout_minutes
       announce_arm: !input announce_arm_state
+      washer_sensor: !input washer_power_sensor
       washer_bool: !input washer_running_boolean
+      washer_start_w: !input washer_start_threshold
+      washer_stop_w: !input washer_stop_threshold
+      dryer_sensor: !input dryer_power_sensor
       dryer_bool: !input dryer_running_boolean
+      dryer_start_w: !input dryer_start_threshold
+      dryer_stop_w: !input dryer_stop_threshold
       handoff_on: !input enable_handoff
-      handoff_timer_entity: !input handoff_timer
       handoff_timeout_mins: !input handoff_timeout_minutes
       handoff_interval_mins: !input handoff_interval_minutes
       handoff_max: !input handoff_max_reminders
@@ -521,11 +508,6 @@ actions:
               - action: input_boolean.turn_on
                 target:
                   entity_id: "{{ armed_bool }}"
-              - action: timer.start
-                target:
-                  entity_id: "{{ arm_timer_entity }}"
-                data:
-                  duration: "{{ (arm_timeout_mins | int) * 60 }}"
               - if:
                   - condition: template
                     value_template: "{{ announce_arm and send_alexa and (active_alexa_targets | length > 0) }}"
@@ -541,11 +523,6 @@ actions:
               - action: input_boolean.turn_off
                 target:
                   entity_id: "{{ armed_bool }}"
-              - action: timer.cancel
-                target:
-                  entity_id:
-                    - "{{ arm_timer_entity }}"
-                    - "{{ handoff_timer_entity }}"
               - if:
                   - condition: template
                     value_template: "{{ announce_arm and send_alexa and (active_alexa_targets | length > 0) }}"
@@ -560,17 +537,6 @@ actions:
 
       - conditions:
           - condition: trigger
-            id: arm_timeout
-        sequence:
-          - action: input_boolean.turn_off
-            target:
-              entity_id: "{{ armed_bool }}"
-          - action: timer.cancel
-            target:
-              entity_id: "{{ handoff_timer_entity }}"
-
-      - conditions:
-          - condition: trigger
             id: washer_started
           - condition: template
             value_template: "{{ trigger.from_state.state not in ['unavailable', 'unknown'] }}"
@@ -578,15 +544,6 @@ actions:
           - action: input_boolean.turn_on
             target:
               entity_id: "{{ washer_bool }}"
-          - if:
-              - condition: template
-                value_template: "{{ is_armed }}"
-            then:
-              - action: timer.start
-                target:
-                  entity_id: "{{ arm_timer_entity }}"
-                data:
-                  duration: "{{ (arm_timeout_mins | int) * 60 }}"
 
       - conditions:
           - condition: trigger
@@ -601,20 +558,6 @@ actions:
               - condition: template
                 value_template: "{{ is_armed }}"
             then:
-              - action: timer.start
-                target:
-                  entity_id: "{{ arm_timer_entity }}"
-                data:
-                  duration: "{{ (arm_timeout_mins | int) * 60 }}"
-              - if:
-                  - condition: template
-                    value_template: "{{ handoff_on }}"
-                then:
-                  - action: timer.start
-                    target:
-                      entity_id: "{{ handoff_timer_entity }}"
-                    data:
-                      duration: "{{ (handoff_timeout_mins | int) * 60 }}"
               - if:
                   - condition: template
                     value_template: "{{ mobile_allowed and (mobile_notify_svc | trim | length > 0) }}"
@@ -657,18 +600,6 @@ actions:
           - action: input_boolean.turn_on
             target:
               entity_id: "{{ dryer_bool }}"
-          - action: timer.cancel
-            target:
-              entity_id: "{{ handoff_timer_entity }}"
-          - if:
-              - condition: template
-                value_template: "{{ is_armed }}"
-            then:
-              - action: timer.start
-                target:
-                  entity_id: "{{ arm_timer_entity }}"
-                data:
-                  duration: "{{ (arm_timeout_mins | int) * 60 }}"
 
       - conditions:
           - condition: trigger
@@ -718,59 +649,161 @@ actions:
               - action: input_boolean.turn_off
                 target:
                   entity_id: "{{ armed_bool }}"
-              - action: timer.cancel
-                target:
-                  entity_id:
-                    - "{{ arm_timer_entity }}"
-                    - "{{ handoff_timer_entity }}"
 
       - conditions:
           - condition: trigger
-            id: handoff_due
-          - condition: template
-            value_template: "{{ handoff_on and is_armed and is_state(washer_bool, 'off') and is_state(dryer_bool, 'off') }}"
+            id: ha_start
         sequence:
           - if:
               - condition: template
-                value_template: "{{ mobile_allowed and (mobile_notify_svc | trim | length > 0) }}"
+                value_template: "{{ is_state(washer_bool, 'off') and (states(washer_sensor) | float(0) > washer_start_w | float) }}"
             then:
-              - action: "{{ mobile_notify_svc | trim }}"
-                data:
-                  title: "{{ mob_washer_title }}"
-                  message: "{{ mob_handoff_msg }}"
-                continue_on_error: true
-          - if:
-              - condition: template
-                value_template: "{{ mobile_allowed and (mobile_devs | length > 0) }}"
-            then:
-              - repeat:
-                  for_each: "{{ mobile_devs }}"
-                  sequence:
-                    - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
-                      data:
-                        title: "{{ mob_washer_title }}"
-                        message: "{{ mob_handoff_msg }}"
-                      continue_on_error: true
-          - if:
-              - condition: template
-                value_template: "{{ send_alexa and (active_alexa_targets | length > 0) }}"
-            then:
-              - action: "{{ alexa_svc }}"
-                data:
-                  target: "{{ active_alexa_targets }}"
-                  message: "{{ alexa_handoff_msg }}"
-                  data:
-                    type: "{{ alexa_type }}"
-                continue_on_error: true
-          - variables:
-              mins_since_wash: "{{ (as_timestamp(now()) - as_timestamp(states[washer_bool].last_changed)) / 60 }}"
-              max_window: "{{ (handoff_timeout_mins | float) + ((handoff_max | int - 1) * (handoff_interval_mins | float)) - 0.5 }}"
-          - if:
-              - condition: template
-                value_template: "{{ mins_since_wash | float < max_window | float }}"
-            then:
-              - action: timer.start
+              - action: input_boolean.turn_on
                 target:
-                  entity_id: "{{ handoff_timer_entity }}"
-                data:
-                  duration: "{{ (handoff_interval_mins | int) * 60 }}"
+                  entity_id: "{{ washer_bool }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_state(washer_bool, 'on') and (states(washer_sensor) not in ['unavailable', 'unknown']) and (states(washer_sensor) | float(0) < washer_stop_w | float) }}"
+            then:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ washer_bool }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ is_armed }}"
+                then:
+                  - if:
+                      - condition: template
+                        value_template: "{{ mobile_allowed and (mobile_notify_svc | trim | length > 0) }}"
+                    then:
+                      - action: "{{ mobile_notify_svc | trim }}"
+                        data:
+                          title: "{{ mob_washer_title }}"
+                          message: "{{ mob_washer_msg }}"
+                        continue_on_error: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ send_alexa and (active_alexa_targets | length > 0) }}"
+                    then:
+                      - action: "{{ alexa_svc }}"
+                        data:
+                          target: "{{ active_alexa_targets }}"
+                          message: "{{ alexa_washer_msg }}"
+                          data:
+                            type: "{{ alexa_type }}"
+                        continue_on_error: true
+          - if:
+              - condition: template
+                value_template: "{{ is_state(dryer_bool, 'off') and (states(dryer_sensor) | float(0) > dryer_start_w | float) }}"
+            then:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: "{{ dryer_bool }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_state(dryer_bool, 'on') and (states(dryer_sensor) not in ['unavailable', 'unknown']) and (states(dryer_sensor) | float(0) < dryer_stop_w | float) }}"
+            then:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ dryer_bool }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ is_armed }}"
+                then:
+                  - if:
+                      - condition: template
+                        value_template: "{{ mobile_allowed and (mobile_notify_svc | trim | length > 0) }}"
+                    then:
+                      - action: "{{ mobile_notify_svc | trim }}"
+                        data:
+                          title: "{{ mob_dryer_title }}"
+                          message: "{{ mob_dryer_msg }}"
+                        continue_on_error: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ send_alexa and (active_alexa_targets | length > 0) }}"
+                    then:
+                      - action: "{{ alexa_svc }}"
+                        data:
+                          target: "{{ active_alexa_targets }}"
+                          message: "{{ alexa_dryer_msg }}"
+                          data:
+                            type: "{{ alexa_type }}"
+                        continue_on_error: true
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: "{{ armed_bool }}"
+
+      - conditions:
+          - condition: trigger
+            id: periodic_check
+          - condition: template
+            value_template: "{{ is_armed and is_state(washer_bool, 'off') and is_state(dryer_bool, 'off') }}"
+        sequence:
+          - variables:
+              armed_ts: "{{ as_timestamp(states[armed_bool].last_changed) }}"
+              washer_ts: "{{ as_timestamp(states[washer_bool].last_changed) }}"
+              dryer_ts: "{{ as_timestamp(states[dryer_bool].last_changed) }}"
+              last_activity_ts: "{{ [armed_ts, washer_ts, dryer_ts] | max }}"
+              idle_mins: "{{ (as_timestamp(now()) - last_activity_ts) / 60 }}"
+              washer_finished_this_session: "{{ washer_ts > armed_ts }}"
+              mins_since_wash: "{{ (as_timestamp(now()) - washer_ts) / 60 }}"
+              handoff_due_now: >
+                {% if not handoff_on or not washer_finished_this_session %}
+                  {{ false }}
+                {% else %}
+                  {% set elapsed = mins_since_wash | float %}
+                  {% set delay = handoff_timeout_mins | float %}
+                  {% set interval = handoff_interval_mins | float %}
+                  {% if elapsed < delay %}
+                    {{ false }}
+                  {% else %}
+                    {% set reminder_idx = 1 + ((elapsed - delay) / interval) | int %}
+                    {% set expected = delay + ((reminder_idx - 1) * interval) %}
+                    {{ reminder_idx <= (handoff_max | int) and elapsed >= expected and elapsed < expected + 5.0 }}
+                  {% endif %}
+                {% endif %}
+          - if:
+              - condition: template
+                value_template: "{{ idle_mins | float >= arm_timeout_mins | float }}"
+            then:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ armed_bool }}"
+            else:
+              - if:
+                  - condition: template
+                    value_template: "{{ handoff_due_now }}"
+                then:
+                  - if:
+                      - condition: template
+                        value_template: "{{ mobile_allowed and (mobile_notify_svc | trim | length > 0) }}"
+                    then:
+                      - action: "{{ mobile_notify_svc | trim }}"
+                        data:
+                          title: "{{ mob_washer_title }}"
+                          message: "{{ mob_handoff_msg }}"
+                        continue_on_error: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ mobile_allowed and (mobile_devs | length > 0) }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ mobile_devs }}"
+                          sequence:
+                            - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+                              data:
+                                title: "{{ mob_washer_title }}"
+                                message: "{{ mob_handoff_msg }}"
+                              continue_on_error: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ send_alexa and (active_alexa_targets | length > 0) }}"
+                    then:
+                      - action: "{{ alexa_svc }}"
+                        data:
+                          target: "{{ active_alexa_targets }}"
+                          message: "{{ alexa_handoff_msg }}"
+                          data:
+                            type: "{{ alexa_type }}"
+                        continue_on_error: true
