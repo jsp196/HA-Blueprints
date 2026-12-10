@@ -1,0 +1,776 @@
+blueprint:
+  name: Smart Laundry Notifications (Gated)
+  description: >
+    Monitors washer and dryer power sensors with jitter-proof numeric_state triggers
+    and restart-safe input_boolean state tracking. Designed for shared laundry rooms:
+    a physical button arms notifications for your load only and automatically disarms
+    after the dryer finishes (or after a safety timeout). Includes mobile push (notify
+    group or mobile_app devices), Alexa announcements with independent per-group quiet
+    hours, and washer-to-dryer handoff reminders.
+  domain: automation
+  author: jsp196
+  source_url: https://github.com/jsp196/HA-Blueprints/blob/main/HA-BP-SmartLaundryNotifications.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    gating_section:
+      name: Arming & Button Gate
+      icon: mdi:shield-lock-outline
+      collapsed: false
+      description: >
+        Controls how notifications are armed for your load and automatically disarmed
+        so tenant loads are ignored.
+      input:
+        button_entity:
+          name: Laundry button (event entity)
+          description: Event entity for the physical button in the laundry room.
+          selector:
+            entity:
+              domain: event
+              multiple: false
+        armed_boolean:
+          name: Armed state helper (input_boolean)
+          description: Toggle helper that tracks whether notifications are armed for your load.
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+        arm_timer:
+          name: Safety timeout timer
+          description: >
+            Timer helper that auto-disarms notifications if no dryer cycle completes
+            within the timeout (e.g., if you hang-dry or forget to start a load).
+          selector:
+            entity:
+              domain: timer
+              multiple: false
+        arm_timeout_minutes:
+          name: Safety timeout duration (minutes)
+          description: How long the armed state stays active without a dryer completion.
+          default: 120
+          selector:
+            number:
+              min: 30
+              max: 360
+              step: 15
+              unit_of_measurement: min
+              mode: slider
+        announce_arm_state:
+          name: Announce arm/disarm on Alexa
+          description: Speak a short confirmation on Alexa when the button is pressed.
+          default: true
+          selector:
+            boolean: {}
+
+    washer_section:
+      name: Washer
+      icon: mdi:washing-machine
+      collapsed: true
+      input:
+        washer_power_sensor:
+          name: Washer power sensor
+          selector:
+            entity:
+              domain: sensor
+              device_class: power
+              multiple: false
+        washer_running_boolean:
+          name: Washer running helper (input_boolean)
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+        washer_start_threshold:
+          name: Start threshold (W)
+          default: 50
+          selector:
+            number:
+              min: 1
+              max: 2000
+              step: 1
+              unit_of_measurement: W
+              mode: box
+        washer_start_minutes:
+          name: Start duration (minutes)
+          default: 4
+          selector:
+            number:
+              min: 0.25
+              max: 30
+              step: 0.25
+              unit_of_measurement: min
+              mode: slider
+        washer_stop_threshold:
+          name: Stop threshold (W)
+          default: 5
+          selector:
+            number:
+              min: 0.5
+              max: 100
+              step: 0.5
+              unit_of_measurement: W
+              mode: box
+        washer_stop_minutes:
+          name: Stop duration (minutes)
+          default: 4
+          selector:
+            number:
+              min: 0.25
+              max: 30
+              step: 0.25
+              unit_of_measurement: min
+              mode: slider
+
+    dryer_section:
+      name: Dryer
+      icon: mdi:tumble-dryer
+      collapsed: true
+      input:
+        dryer_power_sensor:
+          name: Dryer power sensor
+          selector:
+            entity:
+              domain: sensor
+              device_class: power
+              multiple: false
+        dryer_running_boolean:
+          name: Dryer running helper (input_boolean)
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+        dryer_start_threshold:
+          name: Start threshold (W)
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 5000
+              step: 5
+              unit_of_measurement: W
+              mode: box
+        dryer_start_minutes:
+          name: Start duration (minutes)
+          default: 3
+          selector:
+            number:
+              min: 0.25
+              max: 30
+              step: 0.25
+              unit_of_measurement: min
+              mode: slider
+        dryer_stop_threshold:
+          name: Stop threshold (W)
+          default: 15
+          selector:
+            number:
+              min: 0.5
+              max: 200
+              step: 0.5
+              unit_of_measurement: W
+              mode: box
+        dryer_stop_minutes:
+          name: Stop duration (minutes)
+          default: 3
+          selector:
+            number:
+              min: 0.25
+              max: 30
+              step: 0.25
+              unit_of_measurement: min
+              mode: slider
+
+    handoff_section:
+      name: Washer -> Dryer Handoff Reminders
+      icon: mdi:swap-horizontal
+      collapsed: true
+      input:
+        enable_handoff:
+          name: Enable handoff reminders
+          default: true
+          selector:
+            boolean: {}
+        handoff_timer:
+          name: Handoff reminder timer
+          description: Timer helper used to schedule reminders to move clothes to the dryer.
+          selector:
+            entity:
+              domain: timer
+              multiple: false
+        handoff_timeout_minutes:
+          name: First reminder delay (minutes)
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 120
+              step: 5
+              unit_of_measurement: min
+              mode: slider
+        handoff_interval_minutes:
+          name: Repeat reminder interval (minutes)
+          default: 15
+          selector:
+            number:
+              min: 5
+              max: 60
+              step: 5
+              unit_of_measurement: min
+              mode: slider
+        handoff_max_reminders:
+          name: Maximum reminders
+          default: 3
+          selector:
+            number:
+              min: 1
+              max: 10
+              step: 1
+              mode: slider
+
+    mobile_section:
+      name: Mobile Notifications
+      icon: mdi:cellphone
+      collapsed: true
+      input:
+        enable_mobile:
+          name: Enable mobile notifications
+          default: true
+          selector:
+            boolean: {}
+        mobile_notify_service:
+          name: Notify service / group (optional)
+          description: >
+            A notify action/group name (e.g. notify.jeffrey_phone). Can be used alone
+            or alongside Mobile devices below.
+          default: ""
+          selector:
+            text: {}
+        mobile_devices:
+          name: Mobile devices (optional)
+          default: []
+          selector:
+            device:
+              multiple: true
+              filter:
+                - integration: mobile_app
+        mobile_washer_title:
+          name: Washer title
+          default: Laundry
+          selector:
+            text: {}
+        mobile_washer_message:
+          name: Washer message
+          default: Wash is done - move to dryer
+          selector:
+            text:
+              multiline: true
+        mobile_dryer_title:
+          name: Dryer title
+          default: Laundry
+          selector:
+            text: {}
+        mobile_dryer_message:
+          name: Dryer message
+          default: Dryer is finished.
+          selector:
+            text:
+              multiline: true
+        mobile_handoff_message:
+          name: Handoff reminder message
+          default: The washer finished a while ago - don't forget to move your clothes to the dryer!
+          selector:
+            text:
+              multiline: true
+
+    alexa_section:
+      name: Alexa Announcements
+      icon: mdi:speaker-message
+      collapsed: true
+      input:
+        enable_alexa:
+          name: Enable Alexa announcements
+          default: false
+          selector:
+            boolean: {}
+        alexa_service_name:
+          name: Alexa notify service
+          default: notify.alexa_media
+          selector:
+            text: {}
+        alexa_targets:
+          name: Primary Alexa targets (always announce unless silenced below)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: media_player
+        alexa_quiet_targets:
+          name: Quiet-hours Alexa targets (silenced during quiet hours)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: media_player
+        alexa_announce_type:
+          name: Announcement type
+          default: announce
+          selector:
+            select:
+              multiple: false
+              options:
+                - label: Announce (with chime)
+                  value: announce
+                - label: TTS (no chime)
+                  value: tts
+        alexa_washer_message:
+          name: Washer announcement
+          default: The washing machine is finished.
+          selector:
+            text:
+              multiline: true
+        alexa_dryer_message:
+          name: Dryer announcement
+          default: The dryer is finished.
+          selector:
+            text:
+              multiline: true
+        alexa_handoff_message:
+          name: Handoff reminder announcement
+          default: "Reminder: the washer finished a while ago. Please move your clothes to the dryer."
+          selector:
+            text:
+              multiline: true
+
+    quiet_hours_section:
+      name: Quiet Hours
+      icon: mdi:moon-waning-crescent
+      collapsed: true
+      input:
+        quiet_hours_mode:
+          name: Quiet hours mode
+          default: manual
+          selector:
+            select:
+              multiple: false
+              options:
+                - label: Disabled
+                  value: disabled
+                - label: Manual time window
+                  value: manual
+                - label: Schedule helper
+                  value: schedule
+        quiet_hours_start:
+          name: Quiet hours start
+          default: "21:00:00"
+          selector:
+            time: {}
+        quiet_hours_end:
+          name: Quiet hours end
+          default: "08:00:00"
+          selector:
+            time: {}
+        quiet_hours_schedule:
+          name: Quiet hours schedule helper
+          default: ""
+          selector:
+            entity:
+              domain: schedule
+              multiple: false
+        quiet_hours_channels:
+          name: Channels to silence during quiet hours
+          default:
+            - alexa_quiet
+          selector:
+            select:
+              multiple: true
+              options:
+                - label: Quiet-hours Alexa targets
+                  value: alexa_quiet
+                - label: Primary Alexa targets
+                  value: alexa_primary
+                - label: Mobile push notifications
+                  value: mobile
+
+mode: queued
+max: 10
+
+triggers:
+  - id: button_press
+    trigger: state
+    entity_id: !input button_entity
+    not_from:
+      - unavailable
+      - unknown
+    not_to:
+      - unavailable
+      - unknown
+  - id: arm_timeout
+    trigger: event
+    event_type: timer.finished
+    event_data:
+      entity_id: !input arm_timer
+  - id: handoff_due
+    trigger: event
+    event_type: timer.finished
+    event_data:
+      entity_id: !input handoff_timer
+  - id: washer_started
+    trigger: numeric_state
+    entity_id: !input washer_power_sensor
+    above: !input washer_start_threshold
+    for:
+      minutes: !input washer_start_minutes
+  - id: washer_stopped
+    trigger: numeric_state
+    entity_id: !input washer_power_sensor
+    below: !input washer_stop_threshold
+    for:
+      minutes: !input washer_stop_minutes
+  - id: dryer_started
+    trigger: numeric_state
+    entity_id: !input dryer_power_sensor
+    above: !input dryer_start_threshold
+    for:
+      minutes: !input dryer_start_minutes
+  - id: dryer_stopped
+    trigger: numeric_state
+    entity_id: !input dryer_power_sensor
+    below: !input dryer_stop_threshold
+    for:
+      minutes: !input dryer_stop_minutes
+
+conditions: []
+
+actions:
+  - variables:
+      armed_bool: !input armed_boolean
+      arm_timer_entity: !input arm_timer
+      arm_timeout_mins: !input arm_timeout_minutes
+      announce_arm: !input announce_arm_state
+      washer_bool: !input washer_running_boolean
+      dryer_bool: !input dryer_running_boolean
+      handoff_on: !input enable_handoff
+      handoff_timer_entity: !input handoff_timer
+      handoff_timeout_mins: !input handoff_timeout_minutes
+      handoff_interval_mins: !input handoff_interval_minutes
+      handoff_max: !input handoff_max_reminders
+      send_mobile: !input enable_mobile
+      mobile_notify_svc: !input mobile_notify_service
+      mobile_devs: !input mobile_devices
+      mob_washer_title: !input mobile_washer_title
+      mob_washer_msg: !input mobile_washer_message
+      mob_dryer_title: !input mobile_dryer_title
+      mob_dryer_msg: !input mobile_dryer_message
+      mob_handoff_msg: !input mobile_handoff_message
+      send_alexa: !input enable_alexa
+      alexa_svc: !input alexa_service_name
+      alexa_primary_var: !input alexa_targets
+      alexa_quiet_var: !input alexa_quiet_targets
+      alexa_type: !input alexa_announce_type
+      alexa_washer_msg: !input alexa_washer_message
+      alexa_dryer_msg: !input alexa_dryer_message
+      alexa_handoff_msg: !input alexa_handoff_message
+      quiet_mode: !input quiet_hours_mode
+      quiet_start: !input quiet_hours_start
+      quiet_end: !input quiet_hours_end
+      quiet_schedule: !input quiet_hours_schedule
+      quiet_channels: !input quiet_hours_channels
+      is_armed: "{{ is_state(armed_bool, 'on') }}"
+      is_quiet: >
+        {% if quiet_mode == 'disabled' %}
+          {{ false }}
+        {% elif quiet_mode == 'schedule' %}
+          {{ quiet_schedule not in ['', none] and is_state(quiet_schedule, 'on') }}
+        {% elif quiet_mode == 'manual' %}
+          {% set now_t = now().time() %}
+          {% set start_t = strptime(quiet_start, '%H:%M:%S').time() %}
+          {% set end_t = strptime(quiet_end, '%H:%M:%S').time() %}
+          {% if start_t <= end_t %}
+            {{ start_t <= now_t < end_t }}
+          {% else %}
+            {{ now_t >= start_t or now_t < end_t }}
+          {% endif %}
+        {% else %}
+          {{ false }}
+        {% endif %}
+      active_alexa_targets: >
+        {% set ns = namespace(targets=[]) %}
+        {% if not is_quiet or 'alexa_primary' not in quiet_channels %}
+          {% set ns.targets = ns.targets + (alexa_primary_var | list) %}
+        {% endif %}
+        {% if not is_quiet or 'alexa_quiet' not in quiet_channels %}
+          {% set ns.targets = ns.targets + (alexa_quiet_var | list) %}
+        {% endif %}
+        {{ ns.targets | unique | list }}
+      mobile_allowed: "{{ send_mobile and (not is_quiet or 'mobile' not in quiet_channels) }}"
+
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: button_press
+        sequence:
+          - variables:
+              press_type: "{{ trigger.to_state.attributes.get('event_type', 'single_press') }}"
+              arm_action: "{{ 'disarm' if (press_type == 'multi_press' or is_armed) else 'arm' }}"
+          - if:
+              - condition: template
+                value_template: "{{ arm_action == 'arm' }}"
+            then:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: "{{ armed_bool }}"
+              - action: timer.start
+                target:
+                  entity_id: "{{ arm_timer_entity }}"
+                data:
+                  duration: "{{ (arm_timeout_mins | int) * 60 }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ announce_arm and send_alexa and (active_alexa_targets | length > 0) }}"
+                then:
+                  - action: "{{ alexa_svc }}"
+                    data:
+                      target: "{{ active_alexa_targets }}"
+                      message: Laundry notifications enabled.
+                      data:
+                        type: "{{ alexa_type }}"
+                    continue_on_error: true
+            else:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ armed_bool }}"
+              - action: timer.cancel
+                target:
+                  entity_id:
+                    - "{{ arm_timer_entity }}"
+                    - "{{ handoff_timer_entity }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ announce_arm and send_alexa and (active_alexa_targets | length > 0) }}"
+                then:
+                  - action: "{{ alexa_svc }}"
+                    data:
+                      target: "{{ active_alexa_targets }}"
+                      message: Laundry notifications disabled.
+                      data:
+                        type: "{{ alexa_type }}"
+                    continue_on_error: true
+
+      - conditions:
+          - condition: trigger
+            id: arm_timeout
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ armed_bool }}"
+          - action: timer.cancel
+            target:
+              entity_id: "{{ handoff_timer_entity }}"
+
+      - conditions:
+          - condition: trigger
+            id: washer_started
+          - condition: template
+            value_template: "{{ trigger.from_state.state not in ['unavailable', 'unknown'] }}"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: "{{ washer_bool }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_armed }}"
+            then:
+              - action: timer.start
+                target:
+                  entity_id: "{{ arm_timer_entity }}"
+                data:
+                  duration: "{{ (arm_timeout_mins | int) * 60 }}"
+
+      - conditions:
+          - condition: trigger
+            id: washer_stopped
+          - condition: template
+            value_template: "{{ is_state(washer_bool, 'on') }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ washer_bool }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_armed }}"
+            then:
+              - action: timer.start
+                target:
+                  entity_id: "{{ arm_timer_entity }}"
+                data:
+                  duration: "{{ (arm_timeout_mins | int) * 60 }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ handoff_on }}"
+                then:
+                  - action: timer.start
+                    target:
+                      entity_id: "{{ handoff_timer_entity }}"
+                    data:
+                      duration: "{{ (handoff_timeout_mins | int) * 60 }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ mobile_allowed and (mobile_notify_svc | trim | length > 0) }}"
+                then:
+                  - action: "{{ mobile_notify_svc | trim }}"
+                    data:
+                      title: "{{ mob_washer_title }}"
+                      message: "{{ mob_washer_msg }}"
+                    continue_on_error: true
+              - if:
+                  - condition: template
+                    value_template: "{{ mobile_allowed and (mobile_devs | length > 0) }}"
+                then:
+                  - repeat:
+                      for_each: "{{ mobile_devs }}"
+                      sequence:
+                        - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+                          data:
+                            title: "{{ mob_washer_title }}"
+                            message: "{{ mob_washer_msg }}"
+                          continue_on_error: true
+              - if:
+                  - condition: template
+                    value_template: "{{ send_alexa and (active_alexa_targets | length > 0) }}"
+                then:
+                  - action: "{{ alexa_svc }}"
+                    data:
+                      target: "{{ active_alexa_targets }}"
+                      message: "{{ alexa_washer_msg }}"
+                      data:
+                        type: "{{ alexa_type }}"
+                    continue_on_error: true
+
+      - conditions:
+          - condition: trigger
+            id: dryer_started
+          - condition: template
+            value_template: "{{ trigger.from_state.state not in ['unavailable', 'unknown'] }}"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: "{{ dryer_bool }}"
+          - action: timer.cancel
+            target:
+              entity_id: "{{ handoff_timer_entity }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_armed }}"
+            then:
+              - action: timer.start
+                target:
+                  entity_id: "{{ arm_timer_entity }}"
+                data:
+                  duration: "{{ (arm_timeout_mins | int) * 60 }}"
+
+      - conditions:
+          - condition: trigger
+            id: dryer_stopped
+          - condition: template
+            value_template: "{{ is_state(dryer_bool, 'on') }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ dryer_bool }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_armed }}"
+            then:
+              - if:
+                  - condition: template
+                    value_template: "{{ mobile_allowed and (mobile_notify_svc | trim | length > 0) }}"
+                then:
+                  - action: "{{ mobile_notify_svc | trim }}"
+                    data:
+                      title: "{{ mob_dryer_title }}"
+                      message: "{{ mob_dryer_msg }}"
+                    continue_on_error: true
+              - if:
+                  - condition: template
+                    value_template: "{{ mobile_allowed and (mobile_devs | length > 0) }}"
+                then:
+                  - repeat:
+                      for_each: "{{ mobile_devs }}"
+                      sequence:
+                        - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+                          data:
+                            title: "{{ mob_dryer_title }}"
+                            message: "{{ mob_dryer_msg }}"
+                          continue_on_error: true
+              - if:
+                  - condition: template
+                    value_template: "{{ send_alexa and (active_alexa_targets | length > 0) }}"
+                then:
+                  - action: "{{ alexa_svc }}"
+                    data:
+                      target: "{{ active_alexa_targets }}"
+                      message: "{{ alexa_dryer_msg }}"
+                      data:
+                        type: "{{ alexa_type }}"
+                    continue_on_error: true
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ armed_bool }}"
+              - action: timer.cancel
+                target:
+                  entity_id:
+                    - "{{ arm_timer_entity }}"
+                    - "{{ handoff_timer_entity }}"
+
+      - conditions:
+          - condition: trigger
+            id: handoff_due
+          - condition: template
+            value_template: "{{ handoff_on and is_armed and is_state(washer_bool, 'off') and is_state(dryer_bool, 'off') }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ mobile_allowed and (mobile_notify_svc | trim | length > 0) }}"
+            then:
+              - action: "{{ mobile_notify_svc | trim }}"
+                data:
+                  title: "{{ mob_washer_title }}"
+                  message: "{{ mob_handoff_msg }}"
+                continue_on_error: true
+          - if:
+              - condition: template
+                value_template: "{{ mobile_allowed and (mobile_devs | length > 0) }}"
+            then:
+              - repeat:
+                  for_each: "{{ mobile_devs }}"
+                  sequence:
+                    - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+                      data:
+                        title: "{{ mob_washer_title }}"
+                        message: "{{ mob_handoff_msg }}"
+                      continue_on_error: true
+          - if:
+              - condition: template
+                value_template: "{{ send_alexa and (active_alexa_targets | length > 0) }}"
+            then:
+              - action: "{{ alexa_svc }}"
+                data:
+                  target: "{{ active_alexa_targets }}"
+                  message: "{{ alexa_handoff_msg }}"
+                  data:
+                    type: "{{ alexa_type }}"
+                continue_on_error: true
+          - variables:
+              mins_since_wash: "{{ (as_timestamp(now()) - as_timestamp(states[washer_bool].last_changed)) / 60 }}"
+              max_window: "{{ (handoff_timeout_mins | float) + ((handoff_max | int - 1) * (handoff_interval_mins | float)) - 0.5 }}"
+          - if:
+              - condition: template
+                value_template: "{{ mins_since_wash | float < max_window | float }}"
+            then:
+              - action: timer.start
+                target:
+                  entity_id: "{{ handoff_timer_entity }}"
+                data:
+                  duration: "{{ (handoff_interval_mins | int) * 60 }}"
